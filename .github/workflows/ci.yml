@@ -1,0 +1,50 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+
+jobs:
+  test:
+    name: Test on Node ${{ matrix.node }}
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        node: ['22', '24']
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: ${{ matrix.node }}
+
+      # There are no runtime dependencies, so there is nothing to install.
+      - name: Show versions
+        run: node --version && npm --version
+
+      - name: Check every source file parses
+        run: |
+          for file in $(find src scripts test -name '*.js'); do
+            node --check "$file"
+          done
+
+      - name: Run the test suite
+        run: npm test
+
+      - name: Start the server and call it for real
+        run: |
+          node src/server.js &
+          SERVER_PID=$!
+          for i in $(seq 1 30); do
+            if curl -fsS http://localhost:3000/health > /dev/null; then break; fi
+            sleep 1
+          done
+          curl -fsS http://localhost:3000/health
+          curl -fsS -X POST http://localhost:3000/applications \
+            -H 'content-type: application/json' \
+            -d '{"company":"CI","role":"Smoke test","applied_on":"2026-12-01"}'
+          curl -fsS http://localhost:3000/stats
+          kill $SERVER_PID
